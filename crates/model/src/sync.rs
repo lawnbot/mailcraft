@@ -124,6 +124,11 @@ pub struct SyncRequest {
     /// of a password. Never written to disk or logs.
     #[serde(skip)]
     pub access_token: String,
+    /// The outgoing server's own password, for an account whose outgoing server takes sign-in
+    /// details of its own ([`Account::outgoing_has_own_password`], #1089). Never written to disk
+    /// or logs.
+    #[serde(skip)]
+    pub outgoing_password: String,
     pub folders: Vec<FolderState>,
     /// Messages waiting in the Outbox, to send first.
     pub outbox: Vec<Message>,
@@ -192,6 +197,12 @@ impl SyncRequest {
     pub fn secret(&self) -> &str {
         if self.account.oauth.is_some() { &self.access_token } else { &self.password }
     }
+
+    /// What the outgoing server is shown: the outgoing server's own password where it takes
+    /// sign-in details of its own (#1089), else what [`SyncRequest::secret`] gives.
+    pub fn outgoing_secret(&self) -> &str {
+        if self.account.outgoing_has_own_password() { &self.outgoing_password } else { self.secret() }
+    }
 }
 
 /// The password and the token stay out of debug output.
@@ -202,6 +213,7 @@ impl std::fmt::Debug for SyncRequest {
             .field("account", &self.account.email)
             .field("password", &hidden(&self.password))
             .field("access_token", &hidden(&self.access_token))
+            .field("outgoing_password", &hidden(&self.outgoing_password))
             .field("folders", &self.folders.len())
             .field("outbox", &self.outbox.len())
             .field("ops", &self.ops.len())
@@ -839,6 +851,11 @@ pub struct SyncResult {
     /// `None` retains legacy host/provider token-expiry classification.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth_refused: Option<bool>,
+    /// The outgoing server refused its own sign-in details (#1089,
+    /// [`Account::outgoing_has_own_password`]): its password is the one to ask for again, not
+    /// the incoming server's.
+    #[serde(skip_serializing_if = "is_false")]
+    pub outgoing_refused: bool,
     /// The same problems as texts the window says in its language, for those a host said that
     /// way ([`SyncResult::problem`]); [`SyncResult::problems`] pairs them with `errors`. Never
     /// sent anywhere: an answer that crosses as JSON has the English only.
@@ -939,6 +956,7 @@ impl SyncResult {
             gmail_unsent: _,
             errors: _,
             auth_refused: _,
+            outgoing_refused: _,
             said: _,
             partial: _,
             progress: _,
@@ -954,6 +972,7 @@ impl SyncResult {
         } else {
             self.auth_refused.or(later.auth_refused)
         };
+        self.outgoing_refused |= later.outgoing_refused;
         (self.account, self.email) = (later.account, later.email);
         (self.partial, self.progress, self.step, self.stopped) = (later.partial, later.progress, later.step, later.stopped);
         self.timings.absorb(&later.timings);

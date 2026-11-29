@@ -163,6 +163,8 @@ mod read_receipt_tests;
 mod refused_delete_tests;
 #[cfg(test)]
 mod relay_without_sign_in_tests;
+#[cfg(test)]
+mod outgoing_sign_in_tests;
 pub mod remote;
 #[cfg(test)]
 mod reply_to_first_tests;

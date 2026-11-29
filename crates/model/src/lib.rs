@@ -92,7 +92,7 @@ pub use mailbox::{
     Directory, DownloadInFull, FOLDERS_NOT_DELETED_YET, FOLDERS_STAY_YET, Folder, FolderCounts, FolderKind, FollowUp, FollowUpsSettled,
     GREY_CATEGORY, GraphSwitch, IMPORTED, INTO_ARCHIVE, INTO_OUTBOX, ImapStatus, MAX_CATEGORIES, MAX_FOLDER_DEPTH, MAX_FOLDERS, MAX_FOLLOW_UP_AHEAD,
     MAX_RULES, MAX_SHARED, MAX_SNOOZE_AHEAD, MAX_SNOOZE_REFUSALS, MOVED_INTO_OUTBOX, MailIdentity, Mailbox, OAuth, OAuthProvider,
-    ONLY_SERVER_FOLDERS, PALETTE, Pending, PendingFollowUp, Queued, Security, Server, ServerFavorites, ServerFolder, Settled, Snooze,
+    ONLY_SERVER_FOLDERS, OutgoingSignIn, PALETTE, Pending, PendingFollowUp, Queued, Security, Server, ServerFavorites, ServerFolder, Settled, Snooze,
     categories_read_only_text, category_key, lead_rank, leads, sort_as_listed,
 };
 pub use mailcraft_time as time;
@@ -190,6 +190,8 @@ mod account_categories_tests;
 mod account_color_tests;
 #[cfg(test)]
 mod account_order_tests;
+#[cfg(test)]
+mod outgoing_sign_in_tests;
 #[cfg(test)]
 mod archive_tests;
 #[cfg(test)]

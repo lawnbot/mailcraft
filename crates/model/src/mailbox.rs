@@ -460,6 +460,16 @@ impl AccountKind {
     }
 }
 
+/// How an account's outgoing server is signed in to when it takes sign-in details of its own
+/// ([`Account::outgoing_sign_in`], #1089). Its password is never part of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OutgoingSignIn {
+    /// The name it signs in with; empty: the incoming server's ([`Account::login`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub username: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Account {
@@ -483,6 +493,13 @@ pub struct Account {
     /// one, and for an account that signs in on the provider's page, whose token always goes.
     #[serde(skip_serializing_if = "is_false", deserialize_with = "crate::sync::lenient_or_default")]
     pub outgoing_without_sign_in: bool,
+    /// The outgoing server takes sign-in details of its own (#1089: a relay with its own user
+    /// name and password): its password is kept apart from the incoming server's, in memory and
+    /// in the system's credential store, never here. `None`: it signs in as the incoming server
+    /// does. Only for an account that signs in with a password, and never with
+    /// [`Account::outgoing_without_sign_in`].
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::sync::lenient")]
+    pub outgoing_sign_in: Option<OutgoingSignIn>,
     /// The signature new messages start with (a [`Signature`] name; empty for none).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub signature: String,
@@ -913,6 +930,21 @@ impl Account {
     pub fn login(&self) -> &str {
         let user = self.username.trim();
         if user.is_empty() { self.email.trim() } else { user }
+    }
+
+    /// The name the outgoing server knows the owner by: its own (#1089), when it takes sign-in
+    /// details of its own and one is given; else [`Account::login`].
+    pub fn outgoing_login(&self) -> &str {
+        match self.outgoing_sign_in.as_ref().map(|o| o.username.trim()) {
+            Some(user) if !user.is_empty() => user,
+            _ => self.login(),
+        }
+    }
+
+    /// Whether the outgoing server is shown a password of its own (#1089) rather than the
+    /// incoming server's.
+    pub fn outgoing_has_own_password(&self) -> bool {
+        self.oauth.is_none() && !self.outgoing_without_sign_in && self.outgoing.is_some() && self.outgoing_sign_in.is_some()
     }
 
     /// A Microsoft account (it signs in with Microsoft) that is still kept in step by IMAP and

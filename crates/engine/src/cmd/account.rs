@@ -48,7 +48,7 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-const ACCOUNT: &str = r##"{"email": string, "displayName"?: string, "name"?: string (what the folder pane calls the account; empty: its address), "username"?: string, "incoming"?: {"host": string, "port"?: number, "security"?: "tls"|"starttls"|"none"} | null, "outgoing"?: same | null, "outgoingWithoutSignIn"?: bool (the outgoing server takes mail without a sign-in, a relay: it is never shown the password; not for an account that signs in on the provider's page), "auth"?: "password"|"oauth2" (oauth2: sign in on the provider's page), "provider"?: "microsoft"|"google", "clientId"?: string, "tenant"?: string, "directory"?: "organisation"|"personal" (which kind of Microsoft account signs in, when the sign-in said), "kind"?: "imap"|"local"|"microsoft"|"jmap"|"exchange" (microsoft: kept in step through Microsoft Graph, no mail servers; jmap: kept in step over JMAP, no mail servers; exchange: an Exchange server account, kept in step through Exchange Web Services, no mail servers), "ews"?: {"url": string (the https:// address of the server's Exchange Web Services, `…/EWS/Exchange.asmx`), "username"?: string (DOMAIN\user or a UPN; default the e-mail address), "trusted"?: string (the SHA-256 fingerprint of the one certificate trusted for this account besides the system's), "cloudArchive"?: bool (the automatic setup found the mailbox's online archive kept in Exchange Online, which isn't shown)} (an Exchange server account's server; the password is never a setting), "jmap"?: {"session": string (the https:// address of the server's JMAP session resource), "bearer"?: bool (the secret is a bearer token, not the account's password)} (a JMAP account's server; the secret is never a setting), "color"?: "#RRGGBB" | null (the account's colour: a dot by its name in the folder pane and a stripe on its mail in a list of more than one account's; a new account is given one of the palette's that no other has unless this says, null for none)}"##;
+const ACCOUNT: &str = r##"{"email": string, "displayName"?: string, "name"?: string (what the folder pane calls the account; empty: its address), "username"?: string, "incoming"?: {"host": string, "port"?: number, "security"?: "tls"|"starttls"|"none"} | null, "outgoing"?: same | null, "outgoingWithoutSignIn"?: bool (the outgoing server takes mail without a sign-in, a relay: it is never shown the password; not for an account that signs in on the provider's page), "outgoingSignIn"?: {"username"?: string (empty: the incoming server's user name)} | null (the outgoing server takes sign-in details of its own, a relay with its own user name and password, #1089: its password is asked for, and kept, apart from the incoming server's and never as a setting; null: it signs in as the incoming server does; not with `outgoingWithoutSignIn`, nor for an account that signs in on the provider's page), "auth"?: "password"|"oauth2" (oauth2: sign in on the provider's page), "provider"?: "microsoft"|"google", "clientId"?: string, "tenant"?: string, "directory"?: "organisation"|"personal" (which kind of Microsoft account signs in, when the sign-in said), "kind"?: "imap"|"local"|"microsoft"|"jmap"|"exchange" (microsoft: kept in step through Microsoft Graph, no mail servers; jmap: kept in step over JMAP, no mail servers; exchange: an Exchange server account, kept in step through Exchange Web Services, no mail servers), "ews"?: {"url": string (the https:// address of the server's Exchange Web Services, `…/EWS/Exchange.asmx`), "username"?: string (DOMAIN\user or a UPN; default the e-mail address), "trusted"?: string (the SHA-256 fingerprint of the one certificate trusted for this account besides the system's), "cloudArchive"?: bool (the automatic setup found the mailbox's online archive kept in Exchange Online, which isn't shown)} (an Exchange server account's server; the password is never a setting), "jmap"?: {"session": string (the https:// address of the server's JMAP session resource), "bearer"?: bool (the secret is a bearer token, not the account's password)} (a JMAP account's server; the secret is never a setting), "color"?: "#RRGGBB" | null (the account's colour: a dot by its name in the folder pane and a stripe on its mail in a list of more than one account's; a new account is given one of the palette's that no other has unless this says, null for none)}"##;
 
 fn has_server(s: &Session) -> Option<&'static str> {
     if s.mailbox.accounts.iter().any(|a| a.kind.has_server()) {
@@ -266,6 +266,44 @@ fn found_username(template: &str, email: &str, domain: &str) -> String {
     if filled.chars().count() > 254 { email.to_string() } else { filled }
 }
 
+/// Most characters of the outgoing server's own user name (#1089).
+const MAX_OUTGOING_USER: usize = 254;
+
+/// `outgoingSignIn` (#1089): an object turns sign-in details of its own on for the outgoing
+/// server, with the user name it names (none: the incoming server's); `null` turns them off.
+/// Never with the relay tick on in the same call, nor for an account that signs in on the
+/// provider's page; turned on, the relay tick goes off.
+fn outgoing_sign_in(a: &mut Account, v: &Value) -> Result<(), CmdError> {
+    let own = match v.get("outgoingSignIn") {
+        None => return Ok(()),
+        Some(Value::Null) => {
+            a.outgoing_sign_in = None;
+            return Ok(());
+        }
+        Some(Value::Object(own)) => own,
+        Some(_) => return Err(bad("`outgoingSignIn` is an object ({\"username\"?: string}) or null")),
+    };
+    if own.keys().any(|k| k != "username") {
+        return Err(bad("`outgoingSignIn` takes only `username`"));
+    }
+    let username = match own.get("username") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(name)) => name.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(MAX_OUTGOING_USER).collect(),
+        Some(_) => return Err(bad("`outgoingSignIn.username` is a string")),
+    };
+    if a.oauth.is_some() {
+        return Err(bad("`outgoingSignIn` is for an account that signs in with a password"));
+    }
+    if v.get("outgoingWithoutSignIn") == Some(&Value::Bool(true)) {
+        return Err(bad(
+            "an outgoing server either needs no sign-in (`outgoingWithoutSignIn`) or has sign-in details of its own (`outgoingSignIn`), not both",
+        ));
+    }
+    a.outgoing_without_sign_in = false;
+    a.outgoing_sign_in = Some(mailcraft_model::OutgoingSignIn { username });
+    Ok(())
+}
+
 fn apply_fields(a: &mut Account, v: &Value) -> Result<(), CmdError> {
     let line = |k: &str| p::str(v, k).map(|t| t.replace(['\r', '\n'], " ").trim().chars().take(254).collect::<String>());
     if let Some(e) = line("email") {
@@ -303,6 +341,7 @@ fn apply_fields(a: &mut Account, v: &Value) -> Result<(), CmdError> {
         Some(Value::Bool(without)) => a.outgoing_without_sign_in = *without,
         Some(_) => return Err(bad("`outgoingWithoutSignIn` is true or false")),
     }
+    outgoing_sign_in(a, v)?;
     // Which messages are fetched whole in the background (R3 spec S12).
     if let Some(limit) = p::str(v, "downloadInFull") {
         a.download_in_full = serde_json::from_value(json!(limit.trim()))
@@ -389,6 +428,11 @@ fn apply_fields(a: &mut Account, v: &Value) -> Result<(), CmdError> {
     // Only an account with an outgoing server that signs in with a password has the choice.
     if a.oauth.is_some() || a.outgoing.is_none() {
         a.outgoing_without_sign_in = false;
+        a.outgoing_sign_in = None;
+    }
+    // A relay that takes no sign-in has no sign-in details of its own either.
+    if a.outgoing_without_sign_in {
+        a.outgoing_sign_in = None;
     }
     if a.name.is_empty() {
         a.name = a.email.clone();
@@ -948,7 +992,7 @@ fn list(s: &mut Session, _: &Value) -> CmdResult {
         .pane_order()
         .into_iter()
         .map(|a| {
-            json!({"id": a.id, "name": a.name, "email": a.email, "displayName": a.display_name, "kind": a.kind, "username": a.username, "incoming": a.incoming, "outgoing": a.outgoing, "outgoingWithoutSignIn": a.outgoing_without_sign_in, "signature": a.signature, "replySignature": a.reply_signature(), "auth": if a.oauth.is_some() { "oauth2" } else { "password" }, "oauth": a.oauth, "downloadInFull": a.download_in_full, "keepOffline": s.mailbox.keep_offline_of(a.id), "askBeforeDeletingConversation": s.mailbox.asks_before_deleting_conversation(a.id), "desktopMailAlerts": !a.mute_desktop_mail, "gmail": a.is_gmail(), "showGmailCategories": a.shows_gmail_categories(), "alertPrimaryOnly": a.is_gmail() && a.alert_primary_only, "color": a.color.map(Rgb::hex), "sharedOf": a.shared_of, "archiveOf": a.archive_of, "jmap": jmap_shown(a), "ews": ews_shown(a)})
+            json!({"id": a.id, "name": a.name, "email": a.email, "displayName": a.display_name, "kind": a.kind, "username": a.username, "incoming": a.incoming, "outgoing": a.outgoing, "outgoingWithoutSignIn": a.outgoing_without_sign_in, "outgoingSignIn": a.outgoing_sign_in, "signature": a.signature, "replySignature": a.reply_signature(), "auth": if a.oauth.is_some() { "oauth2" } else { "password" }, "oauth": a.oauth, "downloadInFull": a.download_in_full, "keepOffline": s.mailbox.keep_offline_of(a.id), "askBeforeDeletingConversation": s.mailbox.asks_before_deleting_conversation(a.id), "desktopMailAlerts": !a.mute_desktop_mail, "gmail": a.is_gmail(), "showGmailCategories": a.shows_gmail_categories(), "alertPrimaryOnly": a.is_gmail() && a.alert_primary_only, "color": a.color.map(Rgb::hex), "sharedOf": a.shared_of, "archiveOf": a.archive_of, "jmap": jmap_shown(a), "ews": ews_shown(a)})
         })
         .collect();
     Ok(json!({"accounts": accounts, "signatures": s.mailbox.signatures}))

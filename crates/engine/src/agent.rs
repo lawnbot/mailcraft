@@ -3601,11 +3601,22 @@ fn what_it_does(s: &Session, id: &str, params: &Value) -> String {
                 };
                 // The tick of a relay that takes mail without a sign-in (#836) is named: it decides
                 // whether the password is shown to the outgoing server.
-                match new.map(|new| new.outgoing_without_sign_in) {
+                match new.as_ref().map(|new| new.outgoing_without_sign_in) {
                     Some(true) if !account.outgoing_without_sign_in => {
                         text.push_str("; the outgoing server needs no sign-in (the password is never sent to it)");
                     }
                     Some(false) if account.outgoing_without_sign_in => text.push_str("; MailCraft signs in to the outgoing server again"),
+                    _ => {}
+                }
+                // So is an outgoing server's sign-in of its own (#1089): it decides which password
+                // the outgoing server is shown.
+                match new.map(|new| new.outgoing_sign_in.is_some()) {
+                    Some(true) if account.outgoing_sign_in.is_none() => {
+                        text.push_str("; the outgoing server signs in with details of its own (asked for when mail is sent)");
+                    }
+                    Some(false) if account.outgoing_sign_in.is_some() => {
+                        text.push_str("; the outgoing server signs in as the incoming server does");
+                    }
                     _ => {}
                 }
                 text.push_str(&rules);
