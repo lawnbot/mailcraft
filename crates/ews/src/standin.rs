@@ -249,6 +249,14 @@ pub struct State {
     pub directory: Vec<crate::standin_directory::Person>,
     /// How the Offline Address Book is published ([`crate::standin_oab`]).
     pub oab: crate::standin_oab::Publishing,
+    /// The items of the calendar, for `FindItem` with a `CalendarView` ([`crate::standin_calendar`]).
+    pub calendar: Vec<crate::standin_calendar::Appointment>,
+    /// The server doesn't know the properties of Exchange 2010's calendar item that carry zones,
+    /// attendees and the owner's answer (`ErrorInvalidPropertyRequest`).
+    pub lacks_calendar_properties: bool,
+    /// A calendar view brings at most this many items, however many it is asked for; 0 for the
+    /// service's own limit (a thousand).
+    pub calendar_view_max: usize,
 }
 
 impl Default for State {
@@ -328,6 +336,9 @@ impl Default for State {
             versions: Vec::new(),
             directory: Vec::new(),
             oab: crate::standin_oab::Publishing::default(),
+            calendar: Vec::new(),
+            lacks_calendar_properties: false,
+            calendar_view_max: 0,
         }
     }
 }
@@ -534,6 +545,7 @@ impl State {
             "SyncFolderHierarchy" => self.sync_hierarchy(operation),
             "SyncFolderItems" => self.sync_items(operation),
             "GetItem" => self.get_item(operation),
+            "FindItem" if operation.child("CalendarView").is_some() => self.find_calendar(operation),
             "ResolveNames" => self.resolve_names(operation),
             name if crate::standin_write::HANDLED.contains(&name) => {
                 self.writes.push(name.to_owned());

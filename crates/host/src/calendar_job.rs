@@ -16,7 +16,9 @@
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use mailcraft_engine::Session;
+use mailcraft_engine::cmd::ews_mail::ews_calendar_request;
 use mailcraft_engine::sync_driver::{CalendarCame, CalendarPlan, CalendarTaken};
+use mailcraft_model::sync::{EwsCalendarRequest, EwsCalendarResult};
 use mailcraft_model::{Account, Id, OAuth};
 
 use crate::graph::{ContactsAsk, GraphRequest, GraphResult};
@@ -100,7 +102,31 @@ struct Running {
     carried: bool,
     started: f64,
     opening: u64,
-    rx: Receiver<GraphResult>,
+    rx: Pending,
+}
+
+/// Where a job's answer comes from: Microsoft Graph, or an Exchange server's own service.
+enum Pending {
+    Graph(Receiver<GraphResult>),
+    Exchange(Receiver<EwsCalendarResult>),
+}
+
+/// What an Exchange server's answer to a calendar job says besides the calendar: the front end
+/// does what the owner is to be asked or told for it, as for a Send/Receive of the account.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ExchangeSaid {
+    /// The server turned the password down.
+    pub auth_refused: bool,
+    /// The fingerprint of a certificate the owner may be asked to trust; empty for none.
+    pub untrusted: String,
+    /// The server asked to be left alone for so many seconds.
+    pub busy_for: Option<u32>,
+}
+
+impl std::fmt::Debug for ExchangeSaid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExchangeSaid").field("auth_refused", &self.auth_refused).field("busy_for", &self.busy_for).finish_non_exhaustive()
+    }
 }
 
 /// The calendar's job in flight, at most one.
@@ -130,6 +156,8 @@ pub struct CalendarAnswer {
     /// its token is not to be kept). The front end tells the owner; the engine takes it as a job
     /// that failed ([`take_answer`]).
     pub foreign: Option<ForeignSignIn>,
+    /// What an Exchange server said besides the calendar; `None` for a Graph job.
+    pub exchange: Option<ExchangeSaid>,
 }
 
 /// What [`CalendarJobs::poll`] found.
@@ -177,8 +205,38 @@ impl CalendarJobs {
         let Some(signer) = request.signer.clone() else { return false };
         let Some(rx) = launch(request) else { return false };
         session.calendar_started(plan, now);
+        self.running = Some(Running {
+            account: plan.account,
+            signer,
+            carried: plan.changes.is_some(),
+            started: now,
+            opening: session.openings(),
+            rx: Pending::Graph(rx),
+        });
+        true
+    }
+
+    /// Start the calendar job `plan` says for an Exchange server account at `now` (milliseconds):
+    /// its calendar is only read, for the stretch the plan names. `launch` starts it the front
+    /// end's way, `None` when it can't (no host for it, Work Offline). Whether it was started; the
+    /// engine is told when it was ([`Session::calendar_started`]).
+    pub fn start_exchange(
+        &mut self,
+        session: &mut Session,
+        plan: &CalendarPlan,
+        now: f64,
+        launch: impl FnOnce(EwsCalendarRequest) -> Option<Receiver<EwsCalendarResult>>,
+    ) -> bool {
+        if self.running.is_some() {
+            return false;
+        }
+        let Some(signer) = session.mailbox.account(plan.account).cloned() else { return false };
+        let (from, to) = plan.range(session.now());
+        let Ok(request) = ews_calendar_request(session, plan.account, from, to) else { return false };
+        let Some(rx) = launch(request) else { return false };
+        session.calendar_started(plan, now);
         self.running =
-            Some(Running { account: plan.account, signer, carried: plan.changes.is_some(), started: now, opening: session.openings(), rx });
+            Some(Running { account: plan.account, signer, carried: false, started: now, opening: session.openings(), rx: Pending::Exchange(rx) });
         true
     }
 
@@ -192,13 +250,27 @@ impl CalendarJobs {
             self.running = None;
             return CalendarPolled::Stale;
         }
-        let (result, stopped_early) = match running.rx.try_recv() {
-            Ok(result) => (result, false),
-            Err(TryRecvError::Empty) => return CalendarPolled::Nothing,
-            Err(TryRecvError::Disconnected) => {
-                log::warn!("calendar: the job ended without an answer (its thread ended early)");
-                (GraphResult { account: running.account, ..Default::default() }, true)
-            }
+        let empty = || GraphResult { account: running.account, ..Default::default() };
+        let (result, exchange, stopped_early) = match &running.rx {
+            Pending::Graph(rx) => match rx.try_recv() {
+                Ok(result) => (result, None, false),
+                Err(TryRecvError::Empty) => return CalendarPolled::Nothing,
+                Err(TryRecvError::Disconnected) => {
+                    log::warn!("calendar: the job ended without an answer (its thread ended early)");
+                    (empty(), None, true)
+                }
+            },
+            Pending::Exchange(rx) => match rx.try_recv() {
+                Ok(said) => {
+                    let (result, exchange) = exchange_answer(running.account, said);
+                    (result, Some(exchange), false)
+                }
+                Err(TryRecvError::Empty) => return CalendarPolled::Nothing,
+                Err(TryRecvError::Disconnected) => {
+                    log::warn!("calendar: the job ended without an answer (its thread ended early)");
+                    (empty(), Some(ExchangeSaid::default()), true)
+                }
+            },
         };
         let Some(running) = self.running.take() else { return CalendarPolled::Nothing };
         // Somebody else's sign-in: nothing of what it brought is this account's calendar, and its
@@ -217,8 +289,23 @@ impl CalendarJobs {
             result,
             stopped_early,
             foreign,
+            exchange,
         }))
     }
+}
+
+/// What an Exchange server's answer to a calendar job comes to as a calendar job's answer: the
+/// events and calendars it brought, and its lines of trouble, in the shape a Graph job's has. What
+/// is not about the calendar is [`ExchangeSaid`]. An answer for another account than the job's is
+/// nobody's: it comes to nothing.
+fn exchange_answer(account: Id, said: EwsCalendarResult) -> (GraphResult, ExchangeSaid) {
+    let exchange = ExchangeSaid { auth_refused: said.auth_refused, untrusted: said.untrusted.clone(), busy_for: said.busy_for };
+    if said.account != account {
+        log::warn!("calendar: the answer of an Exchange server is for another account; let go of");
+        return (GraphResult { account, ..Default::default() }, ExchangeSaid::default());
+    }
+    let result = GraphResult { account, events: said.events, calendars: said.calendars, errors: said.errors, ..Default::default() };
+    (result, exchange)
 }
 
 /// What the engine keeps of a calendar job's answer: `job_errors` says the front end has lines of

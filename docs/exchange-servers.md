@@ -3,7 +3,7 @@
 > **Last reviewed:** 2026-10-30 · **Last updated:** 2026-11-14 · **Change:** minor
 
 An Exchange server account (#252) reaches an organisation's own mail server through Exchange Web
-Services, for mail (its calendar and contacts are not kept in step yet). This page says what has been seen
+Services, for mail, and for its calendar, read only (#720; contacts are not kept in step yet). This page says what has been seen
 working on servers other than Microsoft's, one at a time, and what has not. Everything here was
 tried with made-up mail on a server running on the same computer; no real mailbox was used.
 
@@ -64,7 +64,8 @@ sends.
 | Archive | Extra, empty | MailCraft also shows an empty Archive, which the server does not list; being looked at |
 | Non-mail folders | Left out | "20 folders that are not mail folders are left out" |
 | A message in full (`mail.get`) | Works | Body, HTML and attachments present |
-| Calendar, contacts | Not there | As this page says (#720) |
+| Calendar | Not tried since | Seen before the calendar was read (#720): it wasn't there. It is read now (see below), against the stand-in only |
+| Contacts | Not there | As this page says |
 | Crashes | None | 8 log lines |
 
 Two small things were seen and are tracked apart from this page: the folder pane showed Outbox
@@ -91,10 +92,31 @@ stand-in that refuses what the tester saw refused.
 Without the preview, a message from such a server shows no preview line in the message list, and its
 flag isn't read from the server.
 
+## The calendar (#720)
+
+An Exchange server account's main calendar is read, never written: the appointments and meetings of
+the days on screen (and a week either side) come down every half minute while the Calendar is in
+front, and the wide stretch (a month back, a year ahead) every quarter of an hour, with the account's
+password from its Send/Receive (the calendar never asks for one by itself). It is one `FindItem` with
+a `CalendarView` of the folder `calendar`, as Microsoft Learn describes it ("Get appointments and
+meetings by using EWS in Exchange"): each occurrence of a series comes as an event of its own, a
+series' master isn't part of a view, and a view holds a thousand items at the most, so a longer
+stretch is read in several. What arrives: when, where, who organizes it and who is invited and what
+each answered, the owner's own answer, Free/Busy, Private, cancelled, reminder and categories. The
+text of an appointment (its notes), online-meeting links and attachments are not read yet.
+
+| What the server does | What MailCraft does |
+|---|---|
+| Doesn't know a property of Exchange 2010's calendar item (`ErrorInvalidPropertyRequest`, or a schema fault from a server answering in a version older than Exchange 2013's) | Asks again for what every schema has (no zone, no attendees, no answer of the owner's): the whole-day events then lie on the day the server's midnight is nearest to |
+| Is asked more than a view holds, or more than two years | Reads on from where the last view ended; a stretch it can't read all of is said not to be complete, and nothing is taken away for it |
+
+The calendar can only be read: what is made or changed in it here is refused, with the reason, and
+nothing is sent. This was tried against the stand-in only; no real server has been asked.
+
 ## Not yet tried
 
 Exchange Server Subscription Edition, SmarterMail, changes sent up and sending against Exchange Server itself, NTLM against a real server, Kerberos
-and modern sign-in (not built), a shared mailbox, and Autodiscover from an address.
+and modern sign-in (not built), a shared mailbox, Autodiscover from an address, and the calendar against any real server.
 
 ## Revision history
 

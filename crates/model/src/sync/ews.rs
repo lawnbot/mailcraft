@@ -230,6 +230,74 @@ pub struct EwsFetchRequest {
     pub background: bool,
 }
 
+/// The appointments and meetings of an Exchange server account's calendar in a stretch, to read
+/// (`FindItem` with a `CalendarView`): the counterpart of what a Microsoft account's calendar job
+/// asks of Graph, for an account that has no Microsoft sign-in. It says where the server is, as
+/// an [`EwsFetchRequest`] does; the password goes beside it and is not in it. Nothing is changed on
+/// the server by it.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EwsCalendarRequest {
+    pub account: Id,
+    /// The account's address: what the answer is checked against.
+    pub email: String,
+    /// The address of the Exchange Web Services endpoint. Never logged.
+    pub url: String,
+    /// The name the password is sent with; empty means `email`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub username: String,
+    /// The fingerprint of the one certificate the owner trusts for this account; empty when none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub trusted: String,
+    /// The stretch asked for (Unix seconds, UTC): from `from` up to, not including, `to`.
+    pub from: mailcraft_time::Timestamp,
+    pub to: mailcraft_time::Timestamp,
+}
+
+impl std::fmt::Debug for EwsCalendarRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EwsCalendarRequest").field("account", &self.account).field("trusted", &!self.trusted.is_empty()).finish()
+    }
+}
+
+/// What reading an Exchange server account's calendar brought: the events of the stretch and the
+/// calendar they are in (the account's main one, which the account may only read), or why not.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EwsCalendarResult {
+    pub account: Id,
+    /// The account's address, as in [`EwsCalendarRequest::email`].
+    pub email: String,
+    /// The events of the stretch; `None` when they couldn't be had.
+    pub events: Option<crate::remote::EventsDownload>,
+    /// The account's calendars, with the main one, when the events came.
+    pub calendars: Option<crate::remote::CalendarsDownload>,
+    /// What went wrong, in words that name neither the server nor anybody.
+    pub errors: Vec<String>,
+    /// The server turned the password down: it is forgotten, and the owner is asked next time.
+    #[serde(skip_serializing_if = "is_false")]
+    pub auth_refused: bool,
+    /// The fingerprint of a certificate the owner may be asked to trust, when a certificate stopped
+    /// the request.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub untrusted: String,
+    /// The server asked to be left alone for so many seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub busy_for: Option<u32>,
+}
+
+/// Counts only, as the request's.
+impl std::fmt::Debug for EwsCalendarResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EwsCalendarResult")
+            .field("account", &self.account)
+            .field("events", &self.events.as_ref().map(|events| events.events.len()))
+            .field("errors", &self.errors.len())
+            .field("auth_refused", &self.auth_refused)
+            .finish()
+    }
+}
+
 /// What `SyncFolderHierarchy` brought: the folders created or updated (the server's whole record of
 /// each, by its opaque id) and the ids of the folders deleted since the state the run began from.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

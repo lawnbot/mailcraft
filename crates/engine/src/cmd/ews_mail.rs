@@ -32,9 +32,9 @@
 //! changed here since the server last said. No server id and no sync state is logged.
 
 use mailcraft_model::sync::{
-    ArchiveSeen, ChangeOutcome, EwsFetchRequest, EwsFolderState, EwsMailRequest, EwsMailResult, EwsResolveRequest, EwsScope, FolderChange,
-    FolderChangeDone, GraphFetchResult, MAX_DRAFTS, MAX_EWS_STATE_BYTES, MAX_EWS_STATES, MAX_FOLDER_CHANGES, MAX_MESSAGE_CHANGES, MAX_RESOLVE_TEXT,
-    MAX_RESOLVE_TEXTS, MessageOutcome, SendOutcome, SyncPhase, one_line,
+    ArchiveSeen, ChangeOutcome, EwsCalendarRequest, EwsFetchRequest, EwsFolderState, EwsMailRequest, EwsMailResult, EwsResolveRequest, EwsScope,
+    FolderChange, FolderChangeDone, GraphFetchResult, MAX_DRAFTS, MAX_EWS_STATE_BYTES, MAX_EWS_STATES, MAX_FOLDER_CHANGES, MAX_MESSAGE_CHANGES,
+    MAX_RESOLVE_TEXT, MAX_RESOLVE_TEXTS, MessageOutcome, SendOutcome, SyncPhase, one_line,
 };
 use mailcraft_model::{Account, AccountKind, EwsServer, FolderKind, Id, Mailbox};
 use serde_json::{Value, json};
@@ -301,6 +301,25 @@ pub fn ews_fetch_request(s: &Session, account: Id, message: Option<Id>, most: us
         trusted: server.trusted.clone(),
         ids,
         background: message.is_none(),
+    })
+}
+
+/// What the host is to read of the calendar of the Exchange server account `account` for the
+/// stretch `from` up to `to` (Unix seconds): the appointments and meetings that happen in it. The
+/// host adds the password, which is never here. Nothing is changed on the server.
+pub fn ews_calendar_request(s: &Session, account: Id, from: i64, to: i64) -> Result<EwsCalendarRequest, CmdError> {
+    let (a, server) = ews_account(&s.mailbox, account)?;
+    if a.is_archive() || a.is_shared() {
+        return Err(failed!("{name} has no calendar of its own on the server", name = a.name));
+    }
+    Ok(EwsCalendarRequest {
+        account,
+        email: a.email.clone(),
+        url: server.url.clone(),
+        username: server.username.clone(),
+        trusted: server.trusted.clone(),
+        from,
+        to,
     })
 }
 

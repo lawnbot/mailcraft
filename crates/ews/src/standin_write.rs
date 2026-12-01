@@ -71,7 +71,7 @@ impl State {
     }
 
     /// The folder a `FolderId` or `DistinguishedFolderId` child of `holder` names.
-    fn folder_of(&self, holder: &Node) -> Result<Option<Folder>, Refusal> {
+    pub(crate) fn folder_of(&self, holder: &Node) -> Result<Option<Folder>, Refusal> {
         Check::no_text(holder)?;
         let [one] = holder.children.as_slice() else { return Err(invalid(format!("{} names one folder", holder.name))) };
         if one.is(TYPES, "DistinguishedFolderId") {

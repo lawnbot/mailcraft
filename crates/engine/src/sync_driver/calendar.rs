@@ -304,6 +304,19 @@ impl Session {
         self.mailbox.accounts.iter().filter(microsoft).map(|a| a.id).collect()
     }
 
+    /// The accounts whose calendar an organisation's own Exchange server keeps (Exchange Web
+    /// Services): an Exchange server account of the owner's own, with server settings that can be
+    /// used. Not an online archive, which has no calendar, and not a shared mailbox.
+    pub fn exchange_calendar_accounts(&self) -> Vec<Id> {
+        let server = |a: &&Account| {
+            a.kind == mailcraft_model::AccountKind::Exchange
+                && !a.is_archive()
+                && !a.is_shared()
+                && a.ews.as_ref().is_some_and(|server| server.problem().is_none())
+        };
+        self.mailbox.accounts.iter().filter(server).map(|a| a.id).collect()
+    }
+
     /// The calendars of `account` that a job brings down, each with the series the mailbox
     /// expects in the stretch (for the host to ask about by name when the stretch brings nothing
     /// of them): the main one, the others that are shown, and any that holds something which was

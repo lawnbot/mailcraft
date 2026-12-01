@@ -50,12 +50,13 @@ use mailcraft_ews::{
     TransportError, auth, ntlm,
 };
 use mailcraft_model::sync::{
-    DirectoryKind, DirectoryPerson, EwsFetchRequest, EwsMailRequest, EwsMailResult, EwsResolveRequest, EwsResolveResult, EwsResolved,
-    GraphFetchResult, MAX_RESOLVE_PEOPLE, MAX_RESOLVE_TEXTS, SyncPhase, Timings,
+    DirectoryKind, DirectoryPerson, EwsCalendarRequest, EwsCalendarResult, EwsFetchRequest, EwsMailRequest, EwsMailResult, EwsResolveRequest,
+    EwsResolveResult, EwsResolved, GraphFetchResult, MAX_RESOLVE_PEOPLE, MAX_RESOLVE_TEXTS, SyncPhase, Timings,
 };
 use mailcraft_net::https::Connection;
 use mailcraft_net::{CertificateProblem, NetError};
 use mailcraft_ui_egui::check_names::EwsResolveJob;
+use mailcraft_ui_egui::ews_calendar::EwsCalendarJob;
 use mailcraft_ui_egui::ews_mail::{EwsFetchJob, EwsJob};
 
 /// What the run says when the secure connection could not be had for a reason the owner can't
@@ -561,6 +562,62 @@ pub(crate) fn run_fetch_with(request: &EwsFetchRequest, password: &str, cancel: 
     let mut pause = |ms: u32| wait(cancel, ms);
     let result = crate::block_on::block_on(mailcraft_ews::fetch_messages(&client, &transport, request, cancel, &mut pause));
     settled_fetch(result, transport.problem().as_ref(), transport.auth_problem())
+}
+
+/// Reads an Exchange server account's calendar on a thread of its own (#720): one `FindItem` with a
+/// `CalendarView` for each view of the stretch, which reads and changes nothing.
+pub(crate) fn run_calendar(job: EwsCalendarJob, wake: &egui::Context) -> Receiver<EwsCalendarResult> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let wake = wake.clone();
+    let spawned = std::thread::Builder::new().name("exchange calendar".into()).spawn(move || {
+        let EwsCalendarJob { request, secret, cancel } = job;
+        let _ = tx.send(run_calendar_with(&request, &secret, &cancel));
+        wake.request_repaint();
+    });
+    // A dropped sender reads as "stopped unexpectedly" in the app.
+    if let Err(e) = spawned {
+        log::error!("couldn't start reading the calendar of an Exchange server account: {e}");
+    }
+    rx
+}
+
+/// [`run_calendar`] on this thread.
+pub(crate) fn run_calendar_with(request: &EwsCalendarRequest, password: &str, cancel: &Arc<AtomicBool>) -> EwsCalendarResult {
+    let client = match client(&request.url, &request.username, &request.email, password) {
+        Ok(client) => client,
+        Err(why) => {
+            return EwsCalendarResult {
+                account: request.account,
+                email: request.email.trim().to_owned(),
+                errors: vec![why.to_owned()],
+                ..Default::default()
+            };
+        }
+    };
+    let transport = Transport::new(&request.trusted).with_ntlm(ntlm_key(&request.username, &request.email, password));
+    let mut pause = |ms: u32| wait(cancel, ms);
+    let result = crate::block_on::block_on(mailcraft_ews::sync_calendar(&client, &transport, request, cancel, &mut pause));
+    settled_calendar(result, transport.problem().as_ref(), transport.auth_problem())
+}
+
+/// The same for a calendar read: a sign-in that could not be had is told in words and is no password
+/// to ask for again, and the certificate question is carried by the result.
+pub(crate) fn settled_calendar(mut result: EwsCalendarResult, problem: Option<&CertificateProblem>, auth: Option<AuthProblem>) -> EwsCalendarResult {
+    if let Some(auth) = auth {
+        result.auth_refused = false;
+        if !result.errors.iter().any(|line| line == auth.words()) {
+            result.errors.insert(0, auth.words().to_owned());
+        }
+        return result;
+    }
+    let Some(problem) = problem else { return result };
+    result.errors.retain(|line| line != NO_SECURE_LINE);
+    if problem.can_be_trusted() {
+        result.untrusted = problem.info().fingerprint.clone();
+    } else {
+        result.errors.insert(0, format!("{problem}"));
+    }
+    result
 }
 
 /// Looks names up in the address list of an Exchange server account on a thread of its own

@@ -183,7 +183,7 @@ impl SyncFolderItems {
 }
 
 /// `text` on one line, `most` characters at the most.
-fn line(text: &str, most: usize) -> String {
+pub(crate) fn line(text: &str, most: usize) -> String {
     let mut out = String::new();
     for word in text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()) {
         if !out.is_empty() {
@@ -198,17 +198,17 @@ fn line(text: &str, most: usize) -> String {
 }
 
 /// The time an element says (`2013-08-29T15:22:10Z`); 0 when it says none that can be read.
-fn time(node: &Node, name: &str) -> i64 {
+pub(crate) fn time(node: &Node, name: &str) -> i64 {
     node.child_in(TYPES, name).and_then(|n| mailcraft_time::iso_to_timestamp(n.text.trim(), 0)).unwrap_or(0)
 }
 
-fn flag(node: &Node, name: &str) -> bool {
+pub(crate) fn flag(node: &Node, name: &str) -> bool {
     node.child_in(TYPES, name).is_some_and(|n| n.text.trim().eq_ignore_ascii_case("true"))
 }
 
 /// A `Mailbox` element as an address. An address in the server's own directory (routing type
 /// `EX`) is not an address anybody can write to: only the name is kept.
-fn mailbox(node: &Node) -> Option<Address> {
+pub(crate) fn mailbox(node: &Node) -> Option<Address> {
     let name = line(node.child_in(TYPES, "Name").map_or("", |n| n.text.as_str()), MAX_NAME);
     let routing = node.child_in(TYPES, "RoutingType").map_or("SMTP", |n| n.text.trim());
     let email = if routing.eq_ignore_ascii_case("SMTP") {

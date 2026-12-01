@@ -50,6 +50,7 @@ pub(crate) struct Held {
     jmap_fetch: Option<Box<dyn Fn(crate::jmap_mail::JmapFetchJob) -> Receiver<mailcraft_model::sync::GraphFetchResult>>>,
     ews: Option<Box<dyn Fn(crate::ews_mail::EwsJob) -> Receiver<mailcraft_model::sync::EwsMailResult>>>,
     ews_fetch: Option<Box<dyn Fn(crate::ews_mail::EwsFetchJob) -> Receiver<mailcraft_model::sync::GraphFetchResult>>>,
+    ews_calendar: Option<Box<dyn Fn(crate::ews_calendar::EwsCalendarJob) -> Receiver<mailcraft_model::sync::EwsCalendarResult>>>,
     ews_resolve: Option<Box<dyn Fn(crate::check_names::EwsResolveJob) -> Receiver<mailcraft_model::sync::EwsResolveResult>>>,
 }
 
@@ -170,6 +171,7 @@ impl MailApp {
             jmap_fetch: s.jmap_fetch.take(),
             ews: s.ews.take(),
             ews_fetch: s.ews_fetch.take(),
+            ews_calendar: s.ews_calendar.take(),
             ews_resolve: s.ews_resolve.take(),
         };
     }
@@ -190,6 +192,7 @@ impl MailApp {
         s.jmap_fetch = held.jmap_fetch.or(s.jmap_fetch.take());
         s.ews = held.ews.or(s.ews.take());
         s.ews_fetch = held.ews_fetch.or(s.ews_fetch.take());
+        s.ews_calendar = held.ews_calendar.or(s.ews_calendar.take());
         s.ews_resolve = held.ews_resolve.or(s.ews_resolve.take());
     }
 

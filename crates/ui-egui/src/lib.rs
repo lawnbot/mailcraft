@@ -123,6 +123,9 @@ mod drag_pointer;
 mod drag_pointer_tests;
 #[cfg(test)]
 mod ews_info_tests;
+#[cfg(test)]
+mod ews_calendar_tests;
+pub mod ews_calendar;
 pub mod ews_mail;
 pub mod ews_setup;
 pub mod favorites_sync;
@@ -464,6 +467,12 @@ pub struct Services {
     /// The same host: fetch messages of an Exchange server account whole
     /// (`mailcraft_ews::fetch_messages`), as `graph_fetch` does for a Microsoft account.
     pub ews_fetch: Option<Box<dyn Fn(ews_mail::EwsFetchJob) -> Receiver<mailcraft_model::sync::GraphFetchResult>>>,
+    /// The same host: read an Exchange server account's calendar for a stretch
+    /// (`mailcraft_ews::sync_calendar`, one `FindItem` with a `CalendarView` for as long as the
+    /// stretch holds more than a view does), on a background thread, waking the UI with the
+    /// answer. Absent where no host does (the browser): such an account's calendar is then not
+    /// read ([`ews_calendar`]).
+    pub ews_calendar: Option<Box<dyn Fn(ews_calendar::EwsCalendarJob) -> Receiver<mailcraft_model::sync::EwsCalendarResult>>>,
     /// The same host: look names up in an Exchange server account's address list (#1262,
     /// `mailcraft_ews::Client::resolve_names`, one `ResolveNames` for each name), on a background
     /// thread, waking the UI with the answer. Absent where no host does (the browser): Check

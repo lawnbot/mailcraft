@@ -52,6 +52,8 @@ pub(crate) struct CalendarSync {
     pub(crate) jobs: CalendarJobs,
     /// A check of an account's calendar connection that the host is making.
     check_rx: Option<(Id, u64, Receiver<CalendarCheckResult>)>,
+    /// What calls off the job in flight when it is an Exchange server account's ([`crate::ews_calendar`]).
+    pub(crate) exchange_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl CalendarSync {
@@ -60,6 +62,9 @@ impl CalendarSync {
     pub(crate) fn forget_jobs(&mut self) {
         self.jobs.forget();
         self.check_rx = None;
+        if let Some(cancel) = self.exchange_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 }
 
@@ -79,7 +84,7 @@ impl MailApp {
     pub(crate) fn calendar_tick(&mut self, ctx: &egui::Context) {
         let focused = ctx.input(|i| i.focused);
         self.calendar_tick_at(focused, now_ms());
-        if self.services.graph.is_none() || !self.session.driver.auto_sync() {
+        if !self.calendar_reachable() || !self.session.driver.auto_sync() {
             return;
         }
         if self.calendar.jobs.busy() {
@@ -90,6 +95,12 @@ impl MailApp {
             let waits = self.session.driver.calendar.book.any_waiting();
             ctx.request_repaint_after(std::time::Duration::from_secs(if waits { 1 } else { 5 }));
         }
+    }
+
+    /// Whether the host has a way to reach a calendar's server: Microsoft Graph, or an Exchange
+    /// server's own service.
+    fn calendar_reachable(&self) -> bool {
+        self.services.graph.is_some() || self.services.ews_calendar.is_some()
     }
 
     /// Whether the calendar's job is at work for `account`, or for the owner whose sign-in a
@@ -116,7 +127,7 @@ impl MailApp {
     /// starts the job on the host, and tells the owner.
     pub fn calendar_tick_at(&mut self, focused: bool, now: f64) -> bool {
         self.session.driver.calendar.clock = now;
-        let facts = CalendarFacts { focused, backstage: self.ui.backstage, reachable: self.services.graph.is_some(), busy: self.job_busy() };
+        let facts = CalendarFacts { focused, backstage: self.ui.backstage, reachable: self.calendar_reachable(), busy: self.job_busy() };
         let look = self.session.calendar_due(&facts, now);
         self.tell_dropped(&look.dropped);
         for (account, line) in look.said.iter().take(20) {
@@ -144,7 +155,7 @@ impl MailApp {
     /// (that goes first, in a job of its own). The answer is taken in like any other
     /// ([`poll_calendar`](Self::poll_calendar)). Why not, when it can't be asked now.
     pub(crate) fn calendar_job_around(&mut self, account: Id, day: mailcraft_time::Date) -> Result<(), String> {
-        if self.services.graph.is_none() {
+        if !self.calendar_reachable() {
             return Err(tl!("This build can't reach the account's calendar.").to_string());
         }
         let signer = self.session.mailbox.owner_of(account).map_or(account, |owner| owner.id);
@@ -168,6 +179,10 @@ impl MailApp {
     /// Send/Receive does that).
     fn calendar_job(&mut self, plan: &CalendarPlan, now: f64) -> bool {
         let account = plan.account;
+        // An Exchange server account's calendar is read through its own service, with its password.
+        if self.session.mailbox.account(account).is_some_and(|a| a.kind == mailcraft_model::AccountKind::Exchange) {
+            return self.exchange_calendar_job(plan, now);
+        }
         let Some(owner) = self.session.mailbox.account(account).cloned() else { return false };
         // A shared mailbox's calendars are read with the sign-in of the account it is opened
         // through, and with a token of their own (#70).
@@ -206,7 +221,7 @@ impl MailApp {
             }
             CalendarPolled::Answer(answer) => answer,
         };
-        let CalendarAnswer { account, carried, started, mut result, stopped_early, foreign } = *answer;
+        let CalendarAnswer { account, carried, started, mut result, stopped_early, foreign, exchange } = *answer;
         // A shared mailbox's calendars (#70): their own token, and their own permission.
         let shared = self.session.mailbox.account(account).is_some_and(mailcraft_model::Account::is_shared);
         if result.consent_needed {
@@ -225,6 +240,9 @@ impl MailApp {
             let shared = self.session.mailbox.account(account).is_some_and(mailcraft_model::Account::is_shared);
             let signer = if shared { self.session.mailbox.owner_of(account).map(|o| o.id) } else { Some(account) };
             errors.push(self.say_signed_in_as_other(signer.unwrap_or(account), &foreign.signed_in_as));
+        }
+        if let Some(said) = &exchange {
+            self.exchange_calendar_said(account, said, &mut errors);
         }
         if result.token_refused {
             if shared {

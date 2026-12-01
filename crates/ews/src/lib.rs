@@ -32,6 +32,8 @@
 //!   over an [`HttpExchange`] and hand the run back in pieces. A [`Store`] says whether the
 //!   folders are the mailbox's or its personal archive's (#1818); [`probe_archive`] asks whether
 //!   there is an archive.
+//! - [`calendar`]: the appointments and meetings of the main calendar in a stretch (`FindItem`
+//!   with a `CalendarView`), read only, and [`sync_calendar`], which runs it.
 //!
 //! Everything a server sends is hostile: nothing indexes into what came over the wire, and a
 //! server's ids stay behind types whose `Debug` shows nothing ([`FolderId`], [`Secret`]).
@@ -47,6 +49,9 @@ pub mod autodiscover;
 #[deny(missing_docs)]
 #[cfg_attr(not(test), deny(clippy::indexing_slicing, clippy::arithmetic_side_effects))]
 pub mod basic;
+#[deny(missing_docs)]
+#[cfg_attr(not(test), deny(clippy::indexing_slicing, clippy::arithmetic_side_effects))]
+pub mod calendar;
 #[deny(missing_docs)]
 #[cfg_attr(not(test), deny(clippy::indexing_slicing, clippy::arithmetic_side_effects))]
 pub mod changes;
@@ -102,6 +107,8 @@ pub mod standin;
 #[cfg(any(test, feature = "stand-in"))]
 pub mod standin_autodiscover;
 #[cfg(any(test, feature = "stand-in"))]
+pub mod standin_calendar;
+#[cfg(any(test, feature = "stand-in"))]
 pub mod standin_directory;
 #[cfg(any(test, feature = "stand-in"))]
 pub mod standin_mail;
@@ -114,6 +121,8 @@ pub mod standin_write;
 
 #[cfg(test)]
 mod archive_tests;
+#[cfg(test)]
+mod calendar_tests;
 #[cfg(test)]
 mod delete_check_tests;
 #[cfg(test)]
@@ -141,6 +150,7 @@ pub use auth::{AuthError, Scheme};
 pub use autodiscover::{ArchiveMailbox, Autodiscover, Consent, ConsentReason, Discovered, Failure, Outcome, SrvName, Step};
 pub use basic::CredentialError;
 pub use changes::{DeleteMode, ItemUpdate};
+pub use calendar::{CalendarPage, CalendarShape, FindCalendarView, sync_calendar};
 pub use client::Client;
 pub use compose::Unsendable;
 pub use error::{Error, PolicyReason, ResponseClass, ResponseCode};

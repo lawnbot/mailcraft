@@ -58,6 +58,8 @@ mod device_limits_tests;
 pub mod edit;
 mod ews_down;
 pub mod ews_mail;
+#[cfg(test)]
+mod ews_calendar_tests;
 mod ews_up;
 #[cfg(test)]
 mod failing_messages_tests;

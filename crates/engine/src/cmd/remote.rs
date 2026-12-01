@@ -888,6 +888,10 @@ pub(crate) fn writable(mailbox: &Mailbox, calendar: Id) -> Result<(), CmdError> 
         {
             Err(failed!("The calendar \"{name}\" is on a calendar server: this version reads it but can't send changes to it yet.", name = c.name))
         }
+        // An Exchange server's calendar: read down by Exchange Web Services, which sends nothing up yet.
+        Some(c) if !c.can_edit() && keeper(mailbox, &c.origin).is_some_and(|a| a.kind == mailcraft_model::AccountKind::Exchange) => {
+            Err(failed!("The calendar \"{name}\" is on an Exchange server: this version reads it but can't send changes to it yet.", name = c.name))
+        }
         Some(c) if !c.can_edit() && keeper(mailbox, &c.origin).is_some() => {
             if c.rights == Rights::FreeBusy {
                 Err(failed!("The calendar \"{name}\" only shows when its owner is busy: this account can't change it.", name = c.name))

@@ -249,9 +249,10 @@ impl Session {
     }
 
     /// The accounts whose calendar is kept in step now: those whose calendar a Microsoft server
-    /// keeps, and the shared mailboxes with a calendar ticked (#70).
+    /// or an Exchange server keeps, and the shared mailboxes with a calendar ticked (#70).
     pub fn calendar_accounts(&self) -> Vec<Id> {
         let mut accounts = self.microsoft_calendar_accounts();
+        accounts.extend(self.exchange_calendar_accounts());
         accounts.extend(self.shared_calendar_accounts());
         accounts
     }
